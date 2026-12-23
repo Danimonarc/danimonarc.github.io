@@ -267,7 +267,17 @@ const TX = {
   g_saved: ["Grupo guardado.", "Group saved.", "Grup desat."],
   p_me: ["Soy yo", "That's me", "Sóc jo"],
   p_remove: ["Quitar", "Remove", "Treure"],
-  p_involved: ["Tiene gastos: no se puede quitar.", "Has expenses: can't be removed.", "Té despeses: no es pot treure."],
+  f_date: ["Fecha", "Date", "Data"],
+  search_ph: ["Buscar por concepto, persona o importe", "Search by description, person or amount", "Cerca per concepte, persona o import"],
+  search_none: ["Ningún gasto coincide.", "No expense matches.", "Cap despesa coincideix."],
+  pay_part: ["Una parte", "Part of it", "Una part"],
+  pay_part_q: ["¿Cuánto ha pagado {0} a {1}? Máximo {2}.", "How much did {0} pay {1}? At most {2}.", "Quant ha pagat {0} a {1}? Màxim {2}."],
+  pay_part_bad: ["Importe no válido.", "Invalid amount.", "Import no vàlid."],
+  p_rename: ["Cambiar nombre", "Rename", "Canviar nom"],
+  p_rename_q: ["Nuevo nombre para {0}:", "New name for {0}:", "Nou nom per a {0}:"],
+  p_move_q: ["{0} tiene gastos. Escribe el número de quien se queda con lo suyo:\n{1}", "{0} has expenses. Type the number of who takes over:\n{1}", "{0} té despeses. Escriu el número de qui s'ho queda:\n{1}"],
+  p_tickets: ["Tiene tickets pendientes: ciérralos o bórralos antes de quitarle.", "Has pending tickets: close or delete them first.", "Té tiquets pendents: tanca'ls o esborra'ls abans de treure'l."],
+  p_involved: ["Tiene gastos: al quitarle, sus gastos pasan a otra persona.", "Has expenses: removing them moves them to someone else.", "Té despeses: en treure'l, passen a una altra persona."],
   p_add: ["Nombre de la persona nueva", "New person's name", "Nom de la persona nova"],
   confirm_rm_person: ["¿Quitar a {0} del grupo?", "Remove {0} from the group?", "Treure {0} del grup?"],
   rec_hint: ["Se apuntan solos cada mes, el mismo día, cuando alguien abre la app o la web.", "They're added automatically every month, on the same day, when someone opens the app or the web.", "S'apunten sols cada mes, el mateix dia, quan algú obre l'app o el web."],
@@ -805,7 +815,8 @@ const tone = (c) => (c > 0 ? "pos" : c < 0 ? "neg" : "");
 function expensesHtml() {
   if (!S.expenses.length) return '<div class="note">' + tr("no_exp") + "</div>";
   const me = S.group.me, n = S.expenses.filter((e) => !e.isTransfer).length;
-  return "<table><caption>" + plural(n, "exp_1", "exp_n") + "</caption>" +
+  return (n >= 6 ? '<input id="q" type="search" class="search" maxlength="60" autocomplete="off" aria-label="' + esc(tr("search_ph")) + '" placeholder="' + esc(tr("search_ph")) + '" value="' + esc(S.q || "") + '">' : "") +
+    '<div class="note" id="qnone" hidden>' + tr("search_none") + "</div><table><caption>" + plural(n, "exp_1", "exp_n") + "</caption>" +
     '<thead><tr><th scope="col">' + tr("col_date") + '</th><th scope="col">' + tr("col_what") + '</th><th scope="col" class="n">' + tr("col_amount") + "</th></tr></thead><tbody>" +
     S.expenses.map((e) => {
       if (e.isTransfer) {
@@ -848,16 +859,40 @@ function balancesHtml() {
     const label = t.from === me ? tr("i_paid") : t.to === me ? tr("they_paid") : tr("paid_short");
     const strong = t.from === me || t.to === me;
     return '<div class="pay"><span class="who"><b>' + esc(nameYou(t.from)) + '</b> <span class="arrow" aria-hidden="true">→</span><span class="sr"> ' + tr("pays_to") + " </span> <b>" + esc(nameYou(t.to)) + "</b></span>" +
-      '<span class="amt">' + money(t.cents) + '</span><button type="button" data-pay="' + i + '"' + (strong ? ' class="on"' : "") + ">" + label + "</button></div>";
+      '<span class="amt">' + money(t.cents) + '</span><button type="button" data-part="' + i + '">' + tr("pay_part") + '</button><button type="button" data-pay="' + i + '"' + (strong ? ' class="on"' : "") + ">" + label + "</button></div>";
   }).join("");
   S.transfers = ts;
   return h;
 }
 
+// Como Group.matches en la app: concepto, nombre de quien pagó o a quien le toca, o importe («12,5»).
+function matchesQuery(e, query) {
+  const q = norm(query).trim();
+  if (!q) return true;
+  if (norm(e.title).indexOf(q) >= 0) return true;
+  if (Object.keys(e.shares).concat(e.payerId).some((id) => norm(personName(id)).indexOf(q) >= 0)) return true;
+  const num = q.replace(",", ".");
+  return /\d/.test(num) && /^[\d.]+$/.test(num) && (Math.floor(e.amountCents / 100) + "." + pad2(e.amountCents % 100)).indexOf(num) >= 0;
+}
+function applySearch() {
+  const q = S.q || "", hit = new Set(S.expenses.filter((e) => matchesQuery(e, q)).map((e) => e.id));
+  let shown = 0;
+  document.querySelectorAll("[data-exp]").forEach((b) => { const row = b.closest("tr"), ok = hit.has(b.dataset.exp); row.hidden = !ok; if (ok) shown++; });
+  const none = $("qnone"); if (none) none.hidden = shown > 0 || !S.expenses.length;
+}
 function wireGroup() {
   wireTickets();
+  if ($("q")) { $("q").oninput = () => { S.q = $("q").value; applySearch(); }; applySearch(); }
   document.querySelectorAll("[data-who]").forEach((b) => { b.onclick = () => pickMe(b.dataset.who); });
   document.querySelectorAll("[data-pay]").forEach((b) => { b.onclick = () => markPaid(S.transfers[Number(b.dataset.pay)], b); });
+  document.querySelectorAll("[data-part]").forEach((b) => { b.onclick = () => {
+    const t = S.transfers[Number(b.dataset.part)]; if (!t) return;
+    const v = prompt(tr("pay_part_q", personName(t.from), personName(t.to), money(t.cents)), "");
+    if (v == null) return;
+    const c = parseCents(v);
+    if (!c || c > t.cents) return flash(tr("pay_part_bad"));
+    markPaid({ from: t.from, to: t.to, cents: c }, b);
+  }; });
   document.querySelectorAll("[data-exp]").forEach((b) => {
     b.onclick = () => {
       const e = S.expenses.find((x) => x.id === b.dataset.exp); if (!e) return;
@@ -1006,6 +1041,15 @@ function restoreExpense(x) {
   guarded(() => commit([expenseWrite(x, "restore"), activityWrite(x.isTransfer ? "refund" : "expense_added", x.title, x.amountCents)]))
     .then((ok) => { if (ok) flash(tr("restored")); });
 }
+const pad2 = (n) => (n < 10 ? "0" : "") + n;
+function ymd(ms) { const d = new Date(ms); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
+// El día elegido con la hora del gasto (o de ahora), como en la app; si no es una fecha válida, se queda como estaba.
+function dateMs(v, base) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || "");
+  if (!m) return saneTime(base);
+  const b = new Date(base), d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), b.getHours(), b.getMinutes(), b.getSeconds(), b.getMilliseconds());
+  return isNaN(d) || ymd(d.getTime()) !== v ? saneTime(base) : saneTime(d.getTime());
+}
 function openAddExpense(pre) { openExpense(null, pre); }
 
 function openExpense(e, pre) {
@@ -1024,6 +1068,7 @@ function openExpense(e, pre) {
     amount: e ? centsText(foreign0 ? e.originalCents : e.amountCents) : pre ? centsText(pre.cents) : "",
     payer: e ? e.payerId : pre && pre.payer ? pre.payer : g.me && ids.indexOf(g.me) >= 0 ? g.me : ids[0],
     monthly: false,
+    date: ymd(e ? e.createdAt : Date.now()),
   };
   ids.forEach((id) => { st.weights[id] = 1; st.amounts[id] = base && base[id] ? centsText(base[id]) : ""; st.pcts[id] = ""; });
   const curList = CURRENCIES.indexOf(g.currency) >= 0 ? CURRENCIES.slice() : [g.currency].concat(CURRENCIES);
@@ -1101,6 +1146,7 @@ function openExpense(e, pre) {
     sheet.innerHTML = '<form id="expf" novalidate role="dialog" aria-modal="true" aria-labelledby="eh"><h2 id="eh">' + tr(e ? "edit_exp" : "new_exp") + "</h2>" +
       (!e && !pre ? '<button type="button" class="btn" id="escan" style="margin:8px 0 4px">' + tr("scan_btn") + "</button>" : "") +
       '<label for="ec">' + tr("concept") + '</label><input id="ec" name="concept" maxlength="120" placeholder="' + tr("concept_ph") + '" autocomplete="off" value="' + esc(st.title) + '">' +
+      '<label for="edate">' + tr("f_date") + '</label><input id="edate" type="date" value="' + esc(st.date) + '" min="2000-01-01" max="' + ymd(Date.now() + 366 * 864e5) + '">' +
       '<label for="ea">' + tr(st.mode === "amt" ? "total_lbl" : "amount_lbl") + '</label><div class="split"><input id="ea" name="amount" inputmode="decimal" placeholder="0,00" autocomplete="off" value="' + esc(st.amount) + '"' + (st.mode === "amt" ? " readonly" : "") + ">" +
       '<select id="ecur" aria-label="' + tr("paid_in") + '" style="flex:0 0 6.2em">' + curList.map((c) => '<option value="' + c + '"' + (c === st.cur ? " selected" : "") + ">" + c + "</option>").join("") + "</select></div>" +
       (f ? '<label for="erate">' + tr("rate_lbl", esc(st.cur), esc(g.currency)) + '</label><input id="erate" inputmode="decimal" autocomplete="off" value="' + esc(st.rate) + '"><small id="erst" aria-live="polite">' + esc(st.rateStatus) + "</small>" : "") +
@@ -1152,7 +1198,7 @@ function openExpense(e, pre) {
     upd();
   }
 
-  function keep() { st.title = $("ec").value; if (st.mode !== "amt") st.amount = $("ea").value; st.payer = $("ep").value; if ($("emon")) st.monthly = $("emon").checked; if ($("erate")) st.rate = $("erate").value; }
+  function keep() { st.title = $("ec").value; if ($("edate")) st.date = $("edate").value; if (st.mode !== "amt") st.amount = $("ea").value; st.payer = $("ep").value; if ($("emon")) st.monthly = $("emon").checked; if ($("erate")) st.rate = $("erate").value; }
 
   function wire() {
     const err = $("eerr");
@@ -1212,7 +1258,7 @@ function openExpense(e, pre) {
       if (f) store("rate:" + st.cur + ">" + g.currency, rateLocal(rate));
       const x = {
         id: e ? e.id : newId(), title, payerId: st.payer, amountCents: sum(inGroup), shares: inGroup,
-        createdAt: e ? e.createdAt : Date.now(), isTransfer: false,
+        createdAt: dateMs(st.date, e ? e.createdAt : Date.now()), isTransfer: false,
         currency: f ? st.cur : null, originalCents: f ? sum(r.shares) : null, rate: f ? rate : null,
       };
       err.textContent = "";
@@ -1415,7 +1461,8 @@ function openPeople() {
     return '<div class="prow pp"><span class="av" aria-hidden="true">' + initial(p.name) + '</span><span class="grow"><span class="name">' + esc(nameYou(p.id)) + "</span>" +
       (inv ? "<small>" + tr("p_involved") + "</small>" : "") + "</span>" +
       (me ? "" : '<button type="button" data-me="' + p.id + '">' + tr("p_me") + "</button>") +
-      (inv ? "" : '<button type="button" class="danger" data-rm="' + p.id + '" aria-label="' + esc(tr("remove_person", p.name)) + '">' + tr("p_remove") + "</button>") + "</div>";
+      '<button type="button" data-rn="' + p.id + '" aria-label="' + esc(tr("p_rename") + ": " + p.name) + '">' + tr("p_rename") + "</button>" +
+      '<button type="button" class="danger" data-rm="' + p.id + '" aria-label="' + esc(tr("remove_person", p.name)) + '">' + tr("p_remove") + "</button></div>";
   }).join("") + '</div><form id="padd" class="split" novalidate><input id="pname" maxlength="60" autocomplete="off" placeholder="' + tr("other_ph") + '" aria-label="' + tr("p_add") + '">' +
     '<button type="submit" style="flex:0 0 auto;margin:6px 0">' + tr("add_person") + "</button></form>");
   const sheet = $("sheet");
@@ -1423,11 +1470,58 @@ function openPeople() {
   sheet.querySelectorAll("[data-rm]").forEach((b) => {
     b.onclick = async () => {
       const p = g.people.find((x) => x.id === b.dataset.rm);
-      if (!p || !confirm(tr("confirm_rm_person", p.name))) return;
+      if (!p) return;
+      let moveTo = null;
+      if (involved(p.id) || g.recurring.some((r) => r.payerId === p.id || p.id in r.shares)) {
+        const onTicket = (t) => t.payerId === p.id || Object.keys(t.claims).some((k) => { const c = t.claims[k]; return p.id in c.units || c.sharedBy.indexOf(p.id) >= 0 || Object.keys(c.slots).some((sl) => c.slots[sl].indexOf(p.id) >= 0); });
+        if (S.tickets.some(onTicket)) return flash(tr("p_tickets"));
+        const others = g.people.filter((x) => x.id !== p.id);
+        if (!others.length) return;
+        const pick = prompt(tr("p_move_q", p.name, others.map((x, i) => (i + 1) + ". " + x.name).join("\n")), "1");
+        const o = pick == null ? null : others[Number(pick.trim()) - 1];
+        if (!o) return;
+        moveTo = o.id;
+      }
+      if (!confirm(tr("confirm_rm_person", p.name))) return;
+      const id2 = (x) => (x === p.id ? moveTo : x);
+      const remap = (sh) => { const out = {}; Object.keys(sh).forEach((k) => { out[id2(k)] = (out[id2(k)] || 0) + sh[k]; }); return out; };
+      const moved = [];
+      if (moveTo) {
+        S.expenses.filter((e) => e.payerId === p.id || p.id in e.shares).forEach((e) => {
+          const x = Object.assign({}, e, { payerId: id2(e.payerId), shares: remap(e.shares) });
+          // Un reembolso entre los dos se queda en nada: se borra.
+          if (e.isTransfer && Object.keys(x.shares).every((k) => k === x.payerId)) moved.push({ update: { name: docName(expPath(e.id)), fields: { deleted: bool(true), updatedBy: str(S.user.uid) } }, updateMask: { fieldPaths: ["deleted", "updatedBy"] }, updateTransforms: [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }], currentDocument: { exists: true } });
+          else moved.push(expenseWrite(x, "set"));
+        });
+        g.recurring.filter((r) => r.payerId === p.id || p.id in r.shares).forEach((r) => moved.push(recurringWrite(Object.assign({}, r, { payerId: id2(r.payerId), shares: remap(r.shares) }))));
+      }
       const w = { update: { name: groupDoc(), fields: {} }, updateMask: { fieldPaths: [] }, currentDocument: { exists: true },
         updateTransforms: [{ fieldPath: "people", removeAllFromArray: { values: [mv({ id: int(p.id), name: str(p.name) })] } }] };
       if (p.id === g.me) w.updateMask.fieldPaths.push("who." + tick(S.user.uid));
-      if (await guarded(() => commit([w, activityWrite("person_removed", p.name)]))) openPeople();
+      // Primero lo de la persona y al final se quita de la lista; un lote admite 500 escrituras.
+      const all = moved.concat([w, activityWrite("person_removed", p.name)]);
+      let ok = true;
+      for (let i = 0; ok && i < all.length; i += 400) ok = await guarded(() => commit(all.slice(i, i + 400)));
+      if (ok) openPeople();
+    };
+  });
+  sheet.querySelectorAll("[data-rn]").forEach((b) => {
+    b.onclick = async () => {
+      const p = g.people.find((x) => x.id === b.dataset.rn); if (!p) return;
+      const v = prompt(tr("p_rename_q", p.name), p.name);
+      const name = v == null ? "" : v.trim().slice(0, 60);
+      if (!name || name === p.name) return;
+      if (g.people.some((x) => x.id !== p.id && x.name.trim().toLowerCase() === name.toLowerCase())) return flash(tr("e_dup"));
+      // La lista de personas se reescribe entera con el cambio; si alguien la toca entre medias, la escritura falla.
+      const ok = await guarded(async () => {
+        const r = await call(ROOT + "/groups/" + g.id);
+        if (!r.ok) throw new Error("rename " + r.status);
+        const j = await r.json(), d = decDoc(j);
+        const list = (Array.isArray(d.people) ? d.people : []).map((x) => (x && String(x.id) === p.id ? { id: x.id, name } : x));
+        return commit([{ update: { name: groupDoc(), fields: { people: { arrayValue: { values: list.map((x) => mv({ id: int(x.id), name: str(x.name) })) } } } },
+          updateMask: { fieldPaths: ["people"] }, currentDocument: { updateTime: j.updateTime } }, activityWrite("person_renamed", name)]);
+      });
+      if (ok) openPeople();
     };
   });
   $("padd").onsubmit = async (ev) => {
