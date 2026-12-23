@@ -3,6 +3,7 @@
 "use strict";
 // Clave pública de la app web de Firebase: no es un secreto; los datos los protegen las reglas de Firestore.
 var KEY = "AIzaSyBGyMSB2-HcDlcOwm9XJ-Qt5k5lcybBgoU", PROJECT = "distro-58a19";
+var APP_ID = "1:175085451383:web:7853507c07291287742e72", RECAPTCHA = "6LcTN08uAAAAAOu-fadlJvnqFpNxIysUt_0sKT35";
 var DOCS = "projects/" + PROJECT + "/databases/(default)/documents";
 var API = "https://firestore.googleapis.com/v1/" + DOCS;
 var q = new URLSearchParams(location.search);
@@ -15,18 +16,39 @@ function fail(msg, retry) { $("skel").hidden = true; var n = $("status"); n.clas
 function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} }
 function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 
+// --- App Check: reCAPTCHA Enterprise da fe de que las peticiones salen de esta página ---
+// Se carga el SDK de Firebase solo para esto y solo en montarc.es (la clave de reCAPTCHA solo vale ahí).
+// Mientras no se exija, si tarda o falla se sigue sin la prueba.
+var appCheck = location.hostname !== "montarc.es" ? Promise.resolve(null) : Promise.all([
+  import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js"),
+  import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check.js")
+]).then(function (m) {
+  var app = m[0].initializeApp({ apiKey: KEY, projectId: PROJECT, appId: APP_ID });
+  var ac = m[1].initializeAppCheck(app, { provider: new m[1].ReCaptchaEnterpriseProvider(RECAPTCHA), isTokenAutoRefreshEnabled: true });
+  return function () { return m[1].getToken(ac); };
+}).catch(function () { return null; });
+async function appCheckHeader() {
+  var get = await appCheck;
+  if (!get) return {};
+  try {
+    var t = await Promise.race([get(), new Promise(function (_, no) { setTimeout(no, 3000); })]);
+    return { "X-Firebase-AppCheck": t.token };
+  } catch (e) { return {}; }
+}
+
 // --- Sesión anónima (se guarda para volver con la misma cuenta) ---
 async function auth() {
+  var check = await appCheckHeader();
   var rt = load("distro.rt");
   if (rt) {
     var r = await fetch("https://securetoken.googleapis.com/v1/token?key=" + KEY, {
-      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST", headers: Object.assign({ "Content-Type": "application/x-www-form-urlencoded" }, check),
       body: "grant_type=refresh_token&refresh_token=" + encodeURIComponent(rt)
     });
     if (r.ok) { var j = await r.json(); S.token = j.id_token; S.uid = j.user_id; store("distro.rt", j.refresh_token); return; }
   }
   var s = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + KEY, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ returnSecureToken: true })
+    method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, check), body: JSON.stringify({ returnSecureToken: true })
   });
   if (!s.ok) throw new Error("auth");
   var d = await s.json(); S.token = d.idToken; S.uid = d.localId; store("distro.rt", d.refreshToken);
@@ -34,7 +56,7 @@ async function auth() {
 
 async function call(url, opts) {
   opts = opts || {};
-  opts.headers = Object.assign({ "Authorization": "Bearer " + S.token, "Content-Type": "application/json" }, opts.headers || {});
+  opts.headers = Object.assign({ "Authorization": "Bearer " + S.token, "Content-Type": "application/json" }, await appCheckHeader(), opts.headers || {});
   var r = await fetch(url, opts);
   if (r.status === 401) { await auth(); opts.headers.Authorization = "Bearer " + S.token; r = await fetch(url, opts); }
   return r;
