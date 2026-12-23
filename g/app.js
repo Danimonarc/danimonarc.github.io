@@ -6,6 +6,7 @@ import {
   getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, sendSignInLinkToEmail,
   isSignInWithEmailLink, signInWithEmailLink, signOut, deleteUser,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { plan as treePlan, helps as treeHelps, balancesOf } from "./tree.js";
 
 // Clave pública de la web (restringida a montarc.es): no es un secreto.
 const KEY = "AIzaSyBGyMSB2-HcDlcOwm9XJ-Qt5k5lcybBgoU", PROJECT = "distro-58a19";
@@ -128,6 +129,18 @@ const TX = {
   mark_paid: ["Apuntar como pagado", "Mark as paid", "Apuntar com a pagat"],
   confirm_paid: ["¿Apuntar que {0} ha pagado {1} a {2}?", "Record that {0} paid {1} to {2}?", "Apuntar que {0} ha pagat {1} a {2}?"],
   paid_ok: ["Pago apuntado. Lo verá todo el grupo.", "Payment recorded. The whole group will see it.", "Pagament apuntat. El veurà tot el grup."],
+  tree_title: ["Pagos en árbol", "Payment tree", "Pagaments en arbre"],
+  tree_hint: ["Cada uno hace un solo pago a alguien que lo junta con lo suyo y lo pasa hacia arriba, así nadie recibe muchos: como mucho 2 si no hay máximo por pago. Útil cuando alguien lo ha pagado todo y el Bizum tiene límite de operaciones.",
+    "Everyone makes a single payment to someone who adds it to their own and passes it up, so nobody gets many: at most 2 with no limit per payment. Handy when one person paid for everything and their payment app limits how many transfers they can receive.",
+    "Cadascú fa un sol pagament a algú que ho ajunta amb el seu i ho passa cap amunt, així ningú no en rep gaires: com a molt 2 si no hi ha màxim per pagament. Útil quan algú ho ha pagat tot i el Bizum té límit d'operacions."],
+  tree_includes: ["Incluye lo de {0}: espera a recibirlo o adelántalo", "Includes the money from {0}: wait for it or pay it upfront", "Inclou el de {0}: espera a rebre-ho o avança-ho"],
+  tree_and: ["{0} y {1}", "{0} and {1}", "{0} i {1}"],
+  tree_parts: ["Pasa del máximo: hazlo en {0} pagos", "Over the limit: send it in {0} payments", "Passa del màxim: fes-ho en {0} pagaments"],
+  tree_max: ["Máximo por pago: {0}", "Limit per payment: {0}", "Màxim per pagament: {0}"],
+  tree_no_max: ["Sin máximo por pago", "No limit per payment", "Sense màxim per pagament"],
+  tree_max_q: ["Máximo por pago: lo más que se puede mandar de una vez (en Bizum suele ser 1.000 €, según el banco). Si un pago pasara de ahí, cada persona recibe de más gente para que todos quepan. Déjalo vacío para no poner máximo.",
+    "Limit per payment: the most you can send at once (often set by your bank or payment app). If a payment would go over it, each person receives from more people so everything fits. Leave it empty for no limit.",
+    "Màxim per pagament: el màxim que es pot enviar d'una vegada (al Bizum sol ser 1.000 €, segons el banc). Si un pagament en passés, cada persona rep de més gent perquè tots hi càpiguen. Deixa-ho buit per no posar-hi màxim."],
   who_title: ["¿Quién eres en este grupo?", "Who are you in this group?", "Qui ets en aquest grup?"],
   who_hint: ["Elige tu nombre para ver lo que debes y lo que te deben.", "Pick your name to see what you owe and what you're owed.", "Tria el teu nom per veure el que deus i el que et deuen."],
   not_listed: ["¿No estás en la lista?", "Not on the list?", "No ets a la llista?"],
@@ -475,15 +488,7 @@ function splitCents(total, w) {
   return res;
 }
 function equalShares(total, ids) { const p = splitCents(total, ids.map(() => 1)), o = {}; ids.forEach((id, i) => { o[id] = p[i]; }); return o; }
-function balances(g, expenses) {
-  const b = {};
-  g.people.forEach((p) => { b[p.id] = 0; });
-  expenses.forEach((e) => {
-    b[e.payerId] = (b[e.payerId] || 0) + e.amountCents;
-    Object.keys(e.shares).forEach((id) => { b[id] = (b[id] || 0) - e.shares[id]; });
-  });
-  return b;
-}
+function balances(g, expenses) { return balancesOf(g.people, expenses); }
 // Los menos pagos posibles: subgrupos de saldo cero, cada uno con (personas - 1) pagos.
 function settle(bal) {
   const open = Object.keys(bal).filter((k) => bal[k] !== 0).sort(cmpId).map((k) => [k, bal[k]]);
@@ -852,13 +857,15 @@ function balancesHtml() {
         '</td><td class="n s ' + tone(v) + '">' + signed(v) + "</td></tr>";
     }).join("") + "</tbody></table>" +
     '<p class="foot">' + tr("bal_foot") + (transfers ? " " + tr("bal_foot_x") : "") + "</p>";
-  const ts = settle(bal);
+  const sp = settlePayments(), ts = sp.tree || sp.direct;
   h += "<h2>" + tr("settle_title") + "</h2>";
   if (!ts.length) return h + '<div class="note">' + tr("all_settled") + "</div>";
+  // El interruptor solo sale si alguien recibiría más de 2 pagos (o si ya está puesto, para poder quitarlo).
+  if (sp.on || treeHelps(sp.direct)) h += treeCard(sp);
   h += ts.map((t, i) => {
     const label = t.from === me ? tr("i_paid") : t.to === me ? tr("they_paid") : tr("paid_short");
     const strong = t.from === me || t.to === me;
-    return '<div class="pay"><span class="who"><b>' + esc(nameYou(t.from)) + '</b> <span class="arrow" aria-hidden="true">→</span><span class="sr"> ' + tr("pays_to") + " </span> <b>" + esc(nameYou(t.to)) + "</b></span>" +
+    return '<div class="pay"><span class="who"><b>' + esc(nameYou(t.from)) + '</b> <span class="arrow" aria-hidden="true">→</span><span class="sr"> ' + tr("pays_to") + " </span> <b>" + esc(nameYou(t.to)) + "</b>" + treeNotes(t) + "</span>" +
       '<span class="amt">' + money(t.cents) + '</span><button type="button" data-part="' + i + '">' + tr("pay_part") + '</button><button type="button" data-pay="' + i + '"' + (strong ? ' class="on"' : "") + ">" + label + "</button></div>";
   }).join("");
   S.transfers = ts;
@@ -880,6 +887,45 @@ function applySearch() {
   document.querySelectorAll("[data-exp]").forEach((b) => { const row = b.closest("tr"), ok = hit.has(b.dataset.exp); row.hidden = !ok; if (ok) shown++; });
   const none = $("qnone"); if (none) none.hidden = shown > 0 || !S.expenses.length;
 }
+// Pagos en árbol (tree.js), para no agotar el límite de operaciones de Bizum: se guarda por grupo en este
+// navegador, como la app lo guarda en el móvil.
+function treeOpts() {
+  const max = Number(load("tree_max_" + S.gid)) || 0;
+  return { on: load("tree_on_" + S.gid) === "1", max: max > 0 ? max : null };
+}
+// Los pagos para quedar en paz que se ven en Saldos y se comparten: los normales o, si está puesto, los del árbol.
+function settlePayments() {
+  const o = treeOpts();
+  return { ...o, direct: settle(balances(S.group, S.expenses)), tree: o.on ? treePlan(S.group.people, S.expenses, o.max) : null };
+}
+function treeCard(sp) {
+  return '<div class="card tree"><label class="chk tsw"><span class="grow"><b>' + tr("tree_title") + "</b><small>" + tr("tree_hint") + "</small></span>" +
+    '<input type="checkbox" role="switch" id="treeon"' + (sp.on ? " checked" : "") + "></label>" +
+    (sp.on ? '<button type="button" class="link" id="treemax">' + esc(sp.max ? tr("tree_max", money(sp.max)) : tr("tree_no_max")) + "</button>" : "") + "</div>";
+}
+// Debajo de cada pago del árbol: a quién espera («Bea», «Bea y Carlos», «Bea, Carlos y Dani») y si pasa del máximo.
+function treeNotes(t) {
+  let h = "";
+  if (t.waitsFor && t.waitsFor.length) {
+    const n = t.waitsFor.map(personName), who = n.length === 1 ? n[0] : tr("tree_and", n.slice(0, -1).join(", "), n[n.length - 1]);
+    h += "<small>" + esc(tr("tree_includes", who)) + "</small>";
+  }
+  if (t.parts > 1) h += '<small class="over">' + esc(tr("tree_parts", t.parts)) + "</small>";
+  return h;
+}
+function wireTree() {
+  const on = $("treeon"), max = $("treemax");
+  if (on) on.onchange = () => { store("tree_on_" + S.gid, on.checked ? "1" : null); renderGroup(); $("treeon")?.focus(); };
+  if (max) max.onclick = () => {
+    const cur = treeOpts().max, v = prompt(tr("tree_max_q"), cur ? centsText(cur) : "");
+    if (v == null) return;
+    const c = v.trim() ? parseCents(v) : 0;
+    if (v.trim() && !c) return flash(tr("e_amount"));
+    store("tree_max_" + S.gid, c ? String(c) : null);
+    renderGroup(); $("treemax")?.focus();
+  };
+}
+
 function wireGroup() {
   wireTickets();
   if ($("q")) { $("q").oninput = () => { S.q = $("q").value; applySearch(); }; applySearch(); }
@@ -893,6 +939,7 @@ function wireGroup() {
     if (!c || c > t.cents) return flash(tr("pay_part_bad"));
     markPaid({ from: t.from, to: t.to, cents: c }, b);
   }; });
+  wireTree();
   document.querySelectorAll("[data-exp]").forEach((b) => {
     b.onclick = () => {
       const e = S.expenses.find((x) => x.id === b.dataset.exp); if (!e) return;
@@ -1599,7 +1646,7 @@ function exportCsv() {
 // Saldos en texto para mandar por WhatsApp, como «Compartir saldos» en la app.
 async function shareBalances() {
   const g = S.group, bal = balances(g, S.expenses), spent = S.expenses.filter((e) => !e.isTransfer).reduce((a, e) => a + e.amountCents, 0);
-  const ts = settle(bal);
+  const sp = settlePayments(), ts = sp.tree || sp.direct; // los que se están viendo en Saldos
   const text = tr("bal_text_title", g.name, money(spent)) + "\n\n" + g.people.map((p) => p.name + ": " + signed(bal[p.id] || 0)).join("\n") +
     (ts.length ? "\n\n" + tr("to_settle") + "\n" + ts.map((t) => tr("settle_line", personName(t.from), money(t.cents), personName(t.to))).join("\n") : "\n\n" + tr("all_settled"));
   closeSheet();
