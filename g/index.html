@@ -139,6 +139,17 @@
   .pay .arrow { color:var(--muted); }
   .pay .amt { font-weight:800; }
   .pay button { flex:none; min-height:40px; padding:4px 12px; font-size:.88rem; }
+  .pay small { display:block; margin:2px 0 0; font-size:.83rem; }
+  .pay small.over { color:var(--bad); }
+  /* Pagos en árbol: interruptor (casilla con aspecto de interruptor) y el máximo por pago */
+  .tree { padding:12px 16px 6px; }
+  .tree .chk { margin:0; align-items:flex-start; gap:14px; cursor:pointer; }
+  .tree small { display:block; margin:2px 0 6px; font-weight:400; font-size:.85rem; }
+  .tree .link { padding:6px 0 8px; }
+  .chk.tsw input { appearance:none; -webkit-appearance:none; flex:none; position:relative; width:46px; height:28px; min-height:28px; margin:2px 0 0; padding:0; border-radius:999px; border:1.5px solid var(--muted); background:var(--card); cursor:pointer; transition:background-color .15s, border-color .15s; }
+  .chk.tsw input::before { content:""; position:absolute; top:4px; left:4px; width:17px; height:17px; border-radius:50%; background:var(--muted); transition:transform .15s, background-color .15s; }
+  .chk.tsw input:checked { background:var(--green); border-color:var(--green); }
+  .chk.tsw input:checked::before { transform:translateX(18px); background:var(--on); }
 
   .chips { display:flex; flex-wrap:wrap; gap:8px; margin:6px 0; }
   .chips button { min-height:40px; padding:4px 14px; border-color:var(--line); color:var(--ink); font-weight:600; }
