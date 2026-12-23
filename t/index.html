@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <!-- Seguridad (P1): esta página solo habla por REST con Firestore/Identity Toolkit; se cierra todo lo demás.
      Los scripts van en archivos (app.js, /guard.js): sin 'unsafe-inline', un atributo on* inyectado no se ejecuta. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self'; connect-src https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self' https://www.gstatic.com/firebasejs/ https://www.gstatic.com/recaptcha/ https://www.google.com/recaptcha/; connect-src https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://content-firebaseappcheck.googleapis.com https://www.google.com/recaptcha/; base-uri 'none'; form-action 'none'; frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <!-- Anti-clickjacking: GitHub Pages no deja enviar frame-ancestors por cabecera, así que se rompe el marco por JS. -->
 <script src="/guard.js"></script>

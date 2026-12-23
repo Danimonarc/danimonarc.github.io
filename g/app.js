@@ -6,13 +6,20 @@ import {
   getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, sendSignInLinkToEmail,
   isSignInWithEmailLink, signInWithEmailLink, signOut, deleteUser,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app-check.js";
 import { plan as treePlan, helps as treeHelps, balancesOf } from "./tree.js";
 
 // Clave pública de la web (restringida a montarc.es): no es un secreto.
 const KEY = "AIzaSyBGyMSB2-HcDlcOwm9XJ-Qt5k5lcybBgoU", PROJECT = "distro-58a19";
+const APP_ID = "1:175085451383:web:7853507c07291287742e72", RECAPTCHA = "6LcTN08uAAAAAOu-fadlJvnqFpNxIysUt_0sKT35";
 const DOCS = "projects/" + PROJECT + "/databases/(default)/documents";
 const ROOT = "https://firestore.googleapis.com/v1/" + DOCS;
-const auth = getAuth(initializeApp({ apiKey: KEY, authDomain: PROJECT + ".firebaseapp.com", projectId: PROJECT }));
+const app = initializeApp({ apiKey: KEY, authDomain: PROJECT + ".firebaseapp.com", projectId: PROJECT, appId: APP_ID });
+// App Check: reCAPTCHA Enterprise da fe de que las peticiones salen de esta web. Firebase Auth manda la prueba
+// sola; a Firestore la pone call(). La clave de reCAPTCHA solo vale en montarc.es, así que en otro sitio no se usa.
+const appCheck = location.hostname === "montarc.es"
+  ? initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(RECAPTCHA), isTokenAutoRefreshEnabled: true }) : null;
+const auth = getAuth(app);
 window.distroReady = true;
 
 const $ = (id) => document.getElementById(id);
@@ -407,10 +414,18 @@ function dec(v) {
 const decDoc = (d) => dec({ mapValue: { fields: d.fields || {} } });
 const idOf = (d) => d.name.split("/").pop();
 
+// La prueba de App Check para Firestore. Mientras no se exija, si tarda o falla se sigue sin ella.
+async function appCheckHeader() {
+  if (!appCheck) return {};
+  try {
+    const t = await Promise.race([getToken(appCheck), new Promise((_, no) => setTimeout(no, 3000))]);
+    return { "X-Firebase-AppCheck": t.token };
+  } catch (e) { return {}; }
+}
 async function call(url, opts) {
   opts = opts || {};
-  const token = await auth.currentUser.getIdToken();
-  opts.headers = Object.assign({ Authorization: "Bearer " + token, "Content-Type": "application/json" }, opts.headers || {});
+  const [token, check] = await Promise.all([auth.currentUser.getIdToken(), appCheckHeader()]);
+  opts.headers = Object.assign({ Authorization: "Bearer " + token, "Content-Type": "application/json" }, check, opts.headers || {});
   return fetch(url, opts);
 }
 // null si no existe o las reglas no dejan verlo (un código caducado, un grupo del que ya no eres miembro).
